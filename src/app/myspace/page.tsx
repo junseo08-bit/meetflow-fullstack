@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, useCallback } from "react";
-import { isSupabaseConfigured, supabase } from "@/lib/supabase";
+import { ensureSupabaseUser, isSupabaseConfigured, supabase } from "@/lib/supabase";
 import { Send, NotebookPen } from "lucide-react";
 
 export default function MySpacePage() {
@@ -11,12 +11,34 @@ export default function MySpacePage() {
 
   const loadMyData = useCallback(async (name: string) => {
     if (!name || !isSupabaseConfigured) return;
-    const [{ data: t }, { data: n }] = await Promise.all([
-      supabase.from("action_items").select("*, rooms(name)").eq("assignee_name", name).order("due_date"),
-      supabase.from("personal_notes").select("*").eq("member_name", name).maybeSingle(),
-    ]);
-    if (t) setTasks(t);
-    if (n) setNote(n.content || "");
+    try {
+      const user = await ensureSupabaseUser();
+      const { data: memberships } = await supabase
+        .from("room_members")
+        .select("id")
+        .eq("user_id", user.id);
+      const memberIds = (memberships || []).map((membership) => membership.id);
+
+      if (memberIds.length) {
+        const { data: t } = await supabase
+          .from("action_items")
+          .select("*, rooms(name)")
+          .in("member_id", memberIds)
+          .order("due_date");
+        if (t) setTasks(t);
+      } else {
+        setTasks([]);
+      }
+
+      const { data: n } = await supabase
+        .from("personal_notes")
+        .select("*")
+        .eq("user_id", user.id)
+        .maybeSingle();
+      if (n) setNote(n.content || "");
+    } catch {
+      setTasks([]);
+    }
   }, []);
 
   useEffect(() => {
@@ -38,7 +60,13 @@ export default function MySpacePage() {
   async function saveNote(val: string) {
     setNote(val);
     if (!userName) return;
-    await supabase.from("personal_notes").upsert({ member_name: userName, content: val }, { onConflict: "member_name" });
+    const user = await ensureSupabaseUser();
+    await supabase
+      .from("personal_notes")
+      .upsert(
+        { user_id: user.id, member_name: userName, content: val, updated_at: new Date().toISOString() },
+        { onConflict: "user_id" },
+      );
   }
 
   return (
@@ -86,3 +114,4 @@ export default function MySpacePage() {
     </main>
   );
 }
+

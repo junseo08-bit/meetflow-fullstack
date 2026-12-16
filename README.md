@@ -11,9 +11,10 @@ Next.js, Supabase, OpenAI로 회의방과 회의록, 결정 사항, 할 일을 �
 
 ## 로컬 실행
 
-1. `supabase/schema.sql`을 Supabase SQL Editor에서 실행합니다.
-2. `.env.example`을 복사해 `.env.local`로 만들고 값을 입력합니다.
-3. 의존성을 설치하고 개발 서버를 시작합니다.
+1. Supabase 프로젝트에서 Authentication의 익명 로그인을 켭니다.
+2. `supabase/schema.sql`을 Supabase SQL Editor에서 실행합니다. 방별 RLS 권한과 개인 메모 보호 정책도 함께 설정됩니다.
+3. `.env.example`을 복사해 `.env.local`로 만들고 값을 입력합니다.
+4. 의존성을 설치하고 개발 서버를 시작합니다.
 
 ```bash
 npm install
@@ -23,7 +24,7 @@ npm run dev
 필요한 환경 변수:
 
 - `NEXT_PUBLIC_SUPABASE_URL`
-- `NEXT_PUBLIC_SUPABASE_ANON_KEY`
+- `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` (기존 프로젝트는 `NEXT_PUBLIC_SUPABASE_ANON_KEY`도 지원)
 - `OPENAI_API_KEY`
 
 ## Cloudflare Workers 배포
@@ -35,6 +36,7 @@ Cloudflare 대시보드에서 **Workers & Pages → Create application → GitHu
 - Deploy command: `npm run cf:deploy`
 - Root directory: 저장소 루트
 
-배포 전에 Cloudflare의 **Build variables and secrets**와 Worker 런타임에 아래 값을 등록하세요. `OPENAI_API_KEY`는 secret으로 저장하고, `NEXT_PUBLIC_` 변수는 빌드 시에도 사용할 수 있어야 합니다. Supabase 프로젝트에서 `supabase/schema.sql`을 실행해야 방 생성과 데이터 저장이 동작합니다. 키가 아직 없는 경우 홈페이지는 미리보기로 열리지만 회의방과 AI 분석 기능은 작동하지 않습니다.
+배포 전에 Cloudflare의 빌드 변수와 Worker 런타임에 Supabase URL과 publishable key를 등록하고, `OPENAI_API_KEY`는 secret으로 저장하세요. Supabase secret/service-role key는 브라우저 앱에 넣지 마세요. Supabase에서 익명 로그인을 켜고 `supabase/schema.sql`을 실행해야 방 생성과 데이터 저장이 동작합니다. AI 분석은 인증된 방 멤버만 사용할 수 있고 계정별 하루 20회로 제한됩니다.
 
 Cloudflare 설정은 `wrangler.jsonc`와 `open-next.config.ts`에 있습니다. `.env.local`, `.dev.vars`, 빌드 산출물은 Git에 올리지 않습니다.
+

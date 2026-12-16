@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { isSupabaseConfigured, supabase } from "@/lib/supabase";
+import { ensureSupabaseUser, isSupabaseConfigured, supabase } from "@/lib/supabase";
 import { Sparkles, ArrowRight } from "lucide-react";
 
 export default function HomePage() {
@@ -23,10 +23,11 @@ export default function HomePage() {
     setLoading(true);
 
     try {
+      const user = await ensureSupabaseUser();
       const slug = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
       const { data: room, error } = await supabase
         .from("rooms")
-        .insert({ name: roomName.trim(), slug })
+        .insert({ name: roomName.trim(), slug, owner_id: user.id })
         .select()
         .single();
 
@@ -34,6 +35,7 @@ export default function HomePage() {
 
       const { error: memberError } = await supabase.from("room_members").insert({
         room_id: room.id,
+        user_id: user.id,
         name: creatorName.trim(),
         role: "방장",
       });
@@ -105,3 +107,4 @@ export default function HomePage() {
     </main>
   );
 }
+

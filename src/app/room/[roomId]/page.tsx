@@ -3,7 +3,7 @@
 import { useEffect, useState, useCallback } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { isSupabaseConfigured, supabase } from "@/lib/supabase";
+import { ensureSupabaseUser, isSupabaseConfigured, supabase } from "@/lib/supabase";
 import { Users, UserCheck, Copy, Wand2, AlertTriangle, CheckSquare } from "lucide-react";
 
 export default function RoomPage() {
@@ -17,26 +17,52 @@ export default function RoomPage() {
   const [joinName, setJoinName] = useState("");
   const [memoInput, setMemoInput] = useState("");
   const [analyzing, setAnalyzing] = useState(false);
+  const [analyzeError, setAnalyzeError] = useState("");
+  const [joinError, setJoinError] = useState("");
   const [filter, setFilter] = useState<"all" | "mine" | "ambiguous">("all");
   const [briefingOpen, setBriefingOpen] = useState(false);
 
   const loadRoomData = useCallback(async () => {
     if (!isSupabaseConfigured) return;
-    const [{ data: r }, { data: m }, { data: d }, { data: t }] = await Promise.all([
-      supabase.from("rooms").select("*").eq("id", roomId).single(),
-      supabase.from("room_members").select("*").eq("room_id", roomId).order("joined_at"),
-      supabase.from("decisions").select("*").eq("room_id", roomId).eq("is_active", true).order("created_at", { ascending: false }),
-      supabase.from("action_items").select("*").eq("room_id", roomId).order("created_at", { ascending: false }),
-    ]);
-    if (r) setRoom(r);
-    if (m) setMembers(m);
-    if (d) setDecisions(d);
-    if (t) setTasks(t);
+    try {
+      const user = await ensureSupabaseUser();
+      const { data: ownMembership } = await supabase
+        .from("room_members")
+        .select("id, name")
+        .eq("room_id", roomId)
+        .eq("user_id", user.id)
+        .maybeSingle();
+
+      if (!ownMembership) {
+        setCurrentUser("");
+        setRoom(null);
+        setMembers([]);
+        setDecisions([]);
+        setTasks([]);
+        return;
+      }
+
+      setCurrentUser(ownMembership.name);
+      localStorage.setItem("meetflow_user_name", ownMembership.name);
+
+      const [{ data: r }, { data: m }, { data: d }, { data: t }] = await Promise.all([
+        supabase.from("rooms").select("*").eq("id", roomId).single(),
+        supabase.from("room_members").select("*").eq("room_id", roomId).order("joined_at"),
+        supabase.from("decisions").select("*").eq("room_id", roomId).eq("is_active", true).order("created_at", { ascending: false }),
+        supabase.from("action_items").select("*").eq("room_id", roomId).order("created_at", { ascending: false }),
+      ]);
+      if (r) setRoom(r);
+      if (m) setMembers(m);
+      if (d) setDecisions(d);
+      if (t) setTasks(t);
+    } catch {
+      setCurrentUser("");
+    }
   }, [roomId]);
 
   useEffect(() => {
     const savedName = localStorage.getItem("meetflow_user_name") || "";
-    setCurrentUser(savedName);
+    setJoinName(savedName);
     loadRoomData();
   }, [loadRoomData]);
 
@@ -47,36 +73,49 @@ export default function RoomPage() {
     const name = joinName.trim();
     if (!name) return;
 
-    const { data: member } = await supabase
-      .from("room_members")
-      .upsert({ room_id: roomId, name, role: "팀원" }, { onConflict: "room_id,name" })
-      .select()
-      .single();
+    setJoinError("");
+    try {
+      const user = await ensureSupabaseUser();
+      const { data: member, error } = await supabase
+        .from("room_members")
+        .upsert({ room_id: roomId, user_id: user.id, name, role: "팀원" }, { onConflict: "room_id,user_id" })
+        .select()
+        .single();
+      if (error || !member) throw error || new Error("멤버 등록에 실패했습니다.");
 
-    if (member) {
       await supabase
         .from("action_items")
         .update({ member_id: member.id })
         .eq("room_id", roomId)
         .eq("assignee_name", name)
         .is("member_id", null);
-    }
 
-    localStorage.setItem("meetflow_user_name", name);
-    setCurrentUser(name);
-    setBriefingOpen(true);
-    loadRoomData();
+      localStorage.setItem("meetflow_user_name", name);
+      setCurrentUser(name);
+      setBriefingOpen(true);
+      await loadRoomData();
+    } catch {
+      setJoinError("입장할 수 없습니다. Supabase 익명 로그인 설정과 데이터베이스 스키마를 확인해 주세요.");
+    }
   }
 
   async function handleAnalyzeMemo() {
     if (!memoInput.trim()) return;
     setAnalyzing(true);
+    setAnalyzeError("");
     try {
+      await ensureSupabaseUser();
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) throw new Error("로그인이 필요합니다.");
       const today = new Date().toISOString().slice(0, 10);
       const res = await fetch("/api/analyze", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer " + session.access_token,
+        },
         body: JSON.stringify({
+          roomId,
           meetingInput: memoInput,
           roomMembers: members.map((m) => `${m.name}(${m.role})`),
           existingDecisions: decisions.map((d) => ({ id: d.id, topic: d.topic, decision: d.decision })),
@@ -84,6 +123,10 @@ export default function RoomPage() {
         }),
       });
       const result = await res.json();
+      if (!res.ok) {
+        setAnalyzeError(result.error || "AI 분석에 실패했습니다.");
+        return;
+      }
 
       if (result.conflicts?.length) setConflicts(result.conflicts);
 
@@ -118,6 +161,8 @@ export default function RoomPage() {
       }
       setMemoInput("");
       await loadRoomData();
+    } catch {
+      setAnalyzeError("AI 분석 요청에 실패했습니다. 연결 설정을 확인한 뒤 다시 시도해 주세요.");
     } finally {
       setAnalyzing(false);
     }
@@ -135,6 +180,7 @@ export default function RoomPage() {
           <h1 className="text-lg font-bold text-slate-900">{room?.name || "회의 방"} 초대 입장</h1>
           <p className="text-sm text-slate-500">이름만 입력하면 바로 방에 합류하고, 내게 배정된 할 일을 확인할 수 있습니다.</p>
           {!isSupabaseConfigured && <p role="status" className="text-xs text-amber-800">Supabase 설정 후 사용할 수 있습니다.</p>}
+          {joinError && <p role="alert" className="text-sm text-rose-700">{joinError}</p>}
           <input
             type="text"
             required
@@ -202,6 +248,7 @@ export default function RoomPage() {
 
       <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
         <h2 className="font-bold text-sm flex items-center gap-2"><Wand2 className="w-4 h-4 text-indigo-600" /> 새 회의 메모·녹취록 입력</h2>
+        {analyzeError && <p role="alert" className="text-sm text-rose-700">{analyzeError}</p>}
         <textarea
           rows={4}
           value={memoInput}
@@ -265,3 +312,4 @@ export default function RoomPage() {
     </div>
   );
 }
+
