@@ -28,13 +28,13 @@ npm run dev
 
 ## Cloudflare Workers 배포
 
-Cloudflare 대시보드에서 새 Worker를 만들거나, Wrangler를 인증한 뒤 다음 명령으로 배포합니다.
+Cloudflare 대시보드에서 **Workers & Pages → Create application → GitHub**로 이 저장소를 연결합니다. 배포 설정은 다음과 같이 지정합니다.
 
-```bash
-npm install
-npm run deploy
-```
+- 프로덕션 브랜치: `main`
+- Build command: `npm run cf:build`
+- Deploy command: `npm run cf:deploy`
+- Root directory: 저장소 루트
 
-배포 전 Cloudflare Worker의 **Build variables and secrets**에 위 세 환경 변수를 등록하세요. `OPENAI_API_KEY`는 secret으로 저장하고, `NEXT_PUBLIC_` 변수는 빌드와 Worker 런타임 양쪽에서 사용할 수 있게 설정해야 합니다. Supabase 프로젝트에서 `supabase/schema.sql`도 적용해야 방 생성과 데이터 저장이 동작합니다.
+배포 전에 Cloudflare의 **Build variables and secrets**와 Worker 런타임에 아래 값을 등록하세요. `OPENAI_API_KEY`는 secret으로 저장하고, `NEXT_PUBLIC_` 변수는 빌드 시에도 사용할 수 있어야 합니다. Supabase 프로젝트에서 `supabase/schema.sql`을 실행해야 방 생성과 데이터 저장이 동작합니다. 키가 아직 없는 경우 홈페이지는 미리보기로 열리지만 회의방과 AI 분석 기능은 작동하지 않습니다.
 
 Cloudflare 설정은 `wrangler.jsonc`와 `open-next.config.ts`에 있습니다. `.env.local`, `.dev.vars`, 빌드 산출물은 Git에 올리지 않습니다.

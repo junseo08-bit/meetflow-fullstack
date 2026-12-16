@@ -3,7 +3,7 @@
 import { useEffect, useState, useCallback } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { supabase } from "@/lib/supabase";
+import { isSupabaseConfigured, supabase } from "@/lib/supabase";
 import { Users, UserCheck, Copy, Wand2, AlertTriangle, CheckSquare } from "lucide-react";
 
 export default function RoomPage() {
@@ -21,6 +21,7 @@ export default function RoomPage() {
   const [briefingOpen, setBriefingOpen] = useState(false);
 
   const loadRoomData = useCallback(async () => {
+    if (!isSupabaseConfigured) return;
     const [{ data: r }, { data: m }, { data: d }, { data: t }] = await Promise.all([
       supabase.from("rooms").select("*").eq("id", roomId).single(),
       supabase.from("room_members").select("*").eq("room_id", roomId).order("joined_at"),
@@ -42,6 +43,7 @@ export default function RoomPage() {
   // 초대 링크 입장: 이름 입력 -> 자동 멤버 등록 + 과거 임시 할 일 매칭
   async function handleJoinByName(e: React.FormEvent) {
     e.preventDefault();
+    if (!isSupabaseConfigured) return;
     const name = joinName.trim();
     if (!name) return;
 
@@ -132,6 +134,7 @@ export default function RoomPage() {
         <form onSubmit={handleJoinByName} className="max-w-md w-full bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-4">
           <h1 className="text-lg font-bold text-slate-900">{room?.name || "회의 방"} 초대 입장</h1>
           <p className="text-sm text-slate-500">이름만 입력하면 바로 방에 합류하고, 내게 배정된 할 일을 확인할 수 있습니다.</p>
+          {!isSupabaseConfigured && <p role="status" className="text-xs text-amber-800">Supabase 설정 후 사용할 수 있습니다.</p>}
           <input
             type="text"
             required
@@ -140,7 +143,7 @@ export default function RoomPage() {
             placeholder="이름 입력 (예: 최수빈)"
             className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm"
           />
-          <button type="submit" className="w-full py-2.5 rounded-xl bg-indigo-600 text-white text-sm font-semibold">
+          <button type="submit" disabled={!isSupabaseConfigured} className="w-full py-2.5 rounded-xl bg-indigo-600 disabled:opacity-50 text-white text-sm font-semibold">
             방에 들어가기
           </button>
         </form>

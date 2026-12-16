@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, useCallback } from "react";
-import { supabase } from "@/lib/supabase";
+import { isSupabaseConfigured, supabase } from "@/lib/supabase";
 import { Send, NotebookPen } from "lucide-react";
 
 export default function MySpacePage() {
@@ -10,7 +10,7 @@ export default function MySpacePage() {
   const [note, setNote] = useState("");
 
   const loadMyData = useCallback(async (name: string) => {
-    if (!name) return;
+    if (!name || !isSupabaseConfigured) return;
     const [{ data: t }, { data: n }] = await Promise.all([
       supabase.from("action_items").select("*, rooms(name)").eq("assignee_name", name).order("due_date"),
       supabase.from("personal_notes").select("*").eq("member_name", name).maybeSingle(),
@@ -47,6 +47,8 @@ export default function MySpacePage() {
         <h1 className="text-xl font-bold">{userName || "참가자"}님의 마이 스페이스</h1>
         <p className="text-sm text-indigo-100 mt-1">참여 중인 모든 회의 방의 내 할 일을 한눈에 관리합니다.</p>
       </div>
+
+      {!isSupabaseConfigured && <p role="status" className="rounded-xl bg-amber-50 border border-amber-200 p-3 text-sm text-amber-900">Supabase 설정 후 이용할 수 있습니다.</p>}
 
       <div className="grid grid-cols-1 md:grid-cols-12 gap-6">
         <section className="md:col-span-7 bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
