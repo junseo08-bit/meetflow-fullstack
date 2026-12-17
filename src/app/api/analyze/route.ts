@@ -1,8 +1,29 @@
 import { createClient } from "@supabase/supabase-js";
+import { getCloudflareContext } from "@opennextjs/cloudflare";
 import { NextRequest, NextResponse } from "next/server";
 
 const maxInputLength = 20000;
 const maxRequestBytes = 32000;
+
+type WorkersAiBinding = {
+  run: (
+    model: string,
+    input: {
+      messages: { role: "system" | "user"; content: string }[];
+      max_tokens: number;
+      temperature: number;
+      response_format: { type: "json_object" };
+    },
+  ) => Promise<{ response?: string }>;
+};
+
+function parseJsonResponse(raw: string) {
+  const unfenced = raw.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
+  const start = unfenced.indexOf("{");
+  const end = unfenced.lastIndexOf("}");
+  if (start < 0 || end < start) throw new Error("AI 응답에서 JSON 객체를 찾지 못했습니다.");
+  return JSON.parse(unfenced.slice(start, end + 1));
+}
 
 export async function POST(req: NextRequest) {
   try {
@@ -19,9 +40,6 @@ export async function POST(req: NextRequest) {
 
     if (!supabaseUrl || !supabaseKey) {
       return NextResponse.json({ error: "Supabase 환경 변수가 설정되지 않았습니다." }, { status: 503 });
-    }
-    if (!apiKey) {
-      return NextResponse.json({ error: "OPENAI_API_KEY가 설정되지 않았습니다." }, { status: 503 });
     }
 
     const accessToken = req.headers.get("authorization")?.replace(/^Bearer\s+/i, "");
@@ -91,36 +109,60 @@ export async function POST(req: NextRequest) {
       "출력 형식: {summary_3lines: string[], decisions: {topic, decision, source_quote}[], open_questions: {topic, context}[], conflicts: {existing_decision_id, topic, old_decision, new_decision}[], action_items: {task, assignee_name, due_date, status_flag, ambiguity_reason, source_quote}[]}",
     ].join("\n");
 
-    const openAiResponse = await fetch("https://api.openai.com/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: "Bearer " + apiKey,
+    const messages = [
+      { role: "system" as const, content: systemPrompt },
+      {
+        role: "user" as const,
+        content: JSON.stringify({ meetingInput, roomMembers, existingDecisions, meetingDate }),
       },
-      body: JSON.stringify({
-        model: "gpt-4o-mini",
-        response_format: { type: "json_object" },
-        messages: [
-          { role: "system", content: systemPrompt },
-          {
-            role: "user",
-            content: JSON.stringify({ meetingInput, roomMembers, existingDecisions, meetingDate }),
-          },
-        ],
-      }),
-    });
+    ];
 
-    const openAiData = await openAiResponse.json();
-    if (!openAiResponse.ok) {
-      return NextResponse.json({ error: "AI 분석 서비스 요청에 실패했습니다." }, { status: 502 });
+    let content: string | undefined;
+    if (apiKey) {
+      const openAiResponse = await fetch("https://api.openai.com/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer " + apiKey,
+        },
+        body: JSON.stringify({
+          model: "gpt-4o-mini",
+          response_format: { type: "json_object" },
+          messages,
+        }),
+      });
+
+      const openAiData = await openAiResponse.json();
+      if (!openAiResponse.ok) {
+        return NextResponse.json({ error: "AI 분석 서비스 요청에 실패했습니다." }, { status: 502 });
+      }
+      content = openAiData.choices?.[0]?.message?.content;
+    } else {
+      let workersAi: WorkersAiBinding | undefined;
+      try {
+        const context = await getCloudflareContext({ async: true });
+        workersAi = (context.env as unknown as { AI?: WorkersAiBinding }).AI;
+      } catch {
+        workersAi = undefined;
+      }
+      if (!workersAi) {
+        return NextResponse.json({ error: "Cloudflare Workers AI 바인딩이 설정되지 않았습니다." }, { status: 503 });
+      }
+
+      const aiData = await workersAi.run("@cf/meta/llama-3.3-70b-instruct-fp8-fast", {
+        messages,
+        max_tokens: 2048,
+        temperature: 0.1,
+        response_format: { type: "json_object" },
+      });
+      content = aiData.response;
     }
 
-    const content = openAiData.choices?.[0]?.message?.content;
     if (typeof content !== "string") {
       return NextResponse.json({ error: "AI 분석 결과를 읽지 못했습니다." }, { status: 502 });
     }
 
-    return NextResponse.json(JSON.parse(content));
+    return NextResponse.json(parseJsonResponse(content));
   } catch {
     return NextResponse.json({ error: "회의 분석 중 오류가 발생했습니다." }, { status: 500 });
   }
