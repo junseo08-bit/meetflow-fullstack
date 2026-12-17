@@ -14,7 +14,7 @@ type WorkersAiBinding = {
       temperature: number;
       response_format: { type: "json_object" };
     },
-  ) => Promise<{ response?: string }>;
+  ) => Promise<{ response?: unknown }>;
 };
 
 function parseJsonResponse(raw: string) {
@@ -117,7 +117,7 @@ export async function POST(req: NextRequest) {
       },
     ];
 
-    let content: string | undefined;
+    let content: unknown;
     if (apiKey) {
       const openAiResponse = await fetch("https://api.openai.com/v1/chat/completions", {
         method: "POST",
@@ -158,11 +158,13 @@ export async function POST(req: NextRequest) {
       content = aiData.response;
     }
 
-    if (typeof content !== "string") {
-      return NextResponse.json({ error: "AI 분석 결과를 읽지 못했습니다." }, { status: 502 });
+    if (typeof content === "string") {
+      return NextResponse.json(parseJsonResponse(content));
     }
-
-    return NextResponse.json(parseJsonResponse(content));
+    if (content && typeof content === "object" && !Array.isArray(content)) {
+      return NextResponse.json(content);
+    }
+    return NextResponse.json({ error: "AI 분석 결과를 읽지 못했습니다." }, { status: 502 });
   } catch {
     return NextResponse.json({ error: "회의 분석 중 오류가 발생했습니다." }, { status: 500 });
   }
