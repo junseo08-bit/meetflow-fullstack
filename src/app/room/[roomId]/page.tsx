@@ -178,52 +178,73 @@ export default function RoomPage() {
         .single();
       if (meetingError || !meeting) throw meetingError || new Error("회의 내용을 저장하지 못했습니다.");
 
-      if (result.decisions?.length) {
-        const { error } = await supabase.from("decisions").insert(
-          result.decisions.map((d: any) => ({
-            room_id: roomId,
-            meeting_id: meeting.id,
-            topic: d.topic,
-            decision: d.decision,
-            source_quote: d.source_quote,
-            decided_at: today,
-          }))
-        );
+      const asText = (value: unknown) => typeof value === "string" ? value.trim() : "";
+      const rawDecisions = Array.isArray(result.decisions) ? result.decisions : [];
+      const decisionRows = rawDecisions.flatMap((d: any) => {
+        if (!d || typeof d !== "object") return [];
+        const decision = asText(d.decision ?? d.description ?? d.text ?? d.source_quote);
+        if (!decision) return [];
+        return [{
+          room_id: roomId,
+          meeting_id: meeting.id,
+          topic: asText(d.topic ?? d.title) || decision.slice(0, 80),
+          decision,
+          source_quote: asText(d.source_quote) || null,
+          decided_at: today,
+        }];
+      });
+      if (decisionRows.length) {
+        const { error } = await supabase.from("decisions").insert(decisionRows);
         if (error) throw error;
       }
 
-      if (Array.isArray(result.open_questions) && result.open_questions.length) {
-        const { error } = await supabase.from("open_questions").insert(
-          result.open_questions.map((q: any) => ({
-            room_id: roomId,
-            topic: q.topic,
-            context: q.context || null,
-          }))
-        );
+      const rawQuestions = Array.isArray(result.open_questions) ? result.open_questions : [];
+      const questionRows = rawQuestions.flatMap((q: any) => {
+        if (!q || typeof q !== "object") return [];
+        const topic = asText(q.topic ?? q.question ?? q.title ?? q.text ?? q.context);
+        if (!topic) return [];
+        return [{
+          room_id: roomId,
+          topic,
+          context: asText(q.context) || null,
+        }];
+      });
+      if (questionRows.length) {
+        const { error } = await supabase.from("open_questions").insert(questionRows);
         if (error) throw error;
       }
 
-      if (result.action_items?.length) {
-        const { error } = await supabase.from("action_items").insert(
-          result.action_items.map((t: any) => {
-            const matched = members.find((m) => m.name === t.assignee_name);
-            const dueDate = typeof t.due_date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(t.due_date)
-              ? t.due_date
-              : null;
-            return {
-              room_id: roomId,
-              meeting_id: meeting.id,
-              task: t.task,
-              assignee_name: t.assignee_name,
-              member_id: matched?.id || null,
-              due_date: dueDate,
-              status_flag: t.status_flag || "확정",
-              ambiguity_reason: t.ambiguity_reason,
-              source_quote: t.source_quote,
-            };
-          })
-        );
+      const rawActions = Array.isArray(result.action_items) ? result.action_items : [];
+      const actionRows = rawActions.flatMap((t: any) => {
+        if (!t || typeof t !== "object") return [];
+        const task = asText(t.task ?? t.action ?? t.description ?? t.text ?? t.item ?? t.source_quote);
+        if (!task) return [];
+        const assigneeName = asText(t.assignee_name ?? t.assignee) || null;
+        const matched = assigneeName ? members.find((m) => m.name === assigneeName) : null;
+        const rawDueDate = asText(t.due_date ?? t.dueDate);
+        const dueDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDueDate) ? rawDueDate : null;
+        return [{
+          room_id: roomId,
+          meeting_id: meeting.id,
+          task,
+          assignee_name: assigneeName,
+          member_id: matched?.id || null,
+          due_date: dueDate,
+          status_flag: asText(t.status_flag) || "확정",
+          ambiguity_reason: asText(t.ambiguity_reason) || null,
+          source_quote: asText(t.source_quote) || null,
+        }];
+      });
+      if (actionRows.length) {
+        const { error } = await supabase.from("action_items").insert(actionRows);
         if (error) throw error;
+      }
+
+      const skippedCount = rawDecisions.length - decisionRows.length
+        + rawQuestions.length - questionRows.length
+        + rawActions.length - actionRows.length;
+      if (skippedCount > 0) {
+        setAnalyzeError(`내용을 확인할 수 없는 항목 ${skippedCount}개는 건너뛰었습니다. 회의 원문은 저장했습니다.`);
       }
       if (Array.isArray(result.conflicts)) setConflicts(result.conflicts);
       setMemoInput("");
