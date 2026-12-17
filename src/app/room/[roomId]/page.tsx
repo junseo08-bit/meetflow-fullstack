@@ -19,6 +19,7 @@ export default function RoomPage() {
   const [analyzing, setAnalyzing] = useState(false);
   const [analyzeError, setAnalyzeError] = useState("");
   const [joinError, setJoinError] = useState("");
+  const [inviteMessage, setInviteMessage] = useState("");
   const [filter, setFilter] = useState<"all" | "mine" | "ambiguous">("all");
   const [briefingOpen, setBriefingOpen] = useState(false);
 
@@ -65,6 +66,38 @@ export default function RoomPage() {
     setJoinName(savedName);
     loadRoomData();
   }, [loadRoomData]);
+
+  async function handleCopyInviteLink() {
+    const inviteUrl = new URL(`/room/${encodeURIComponent(roomId)}`, window.location.origin).toString();
+    try {
+      let copied = false;
+      if (navigator.clipboard?.writeText) {
+        try {
+          await navigator.clipboard.writeText(inviteUrl);
+          copied = true;
+        } catch {
+          // Fall back for browsers that deny clipboard access.
+        }
+      }
+
+      if (!copied) {
+        const field = document.createElement("textarea");
+        field.value = inviteUrl;
+        field.readOnly = true;
+        field.style.position = "fixed";
+        field.style.left = "-9999px";
+        document.body.appendChild(field);
+        field.select();
+        copied = document.execCommand("copy");
+        field.remove();
+      }
+
+      if (!copied) throw new Error("Clipboard copy failed");
+      setInviteMessage("초대 링크를 복사했습니다.");
+    } catch {
+      setInviteMessage("복사하지 못했습니다. 브라우저 주소창의 링크를 복사해 주세요.");
+    }
+  }
 
   // 초대 링크 입장: 이름 입력 -> 자동 멤버 등록 + 과거 임시 할 일 매칭
   async function handleJoinByName(e: React.FormEvent) {
@@ -215,7 +248,7 @@ export default function RoomPage() {
         </div>
         <div className="flex flex-wrap gap-2">
           <button
-            onClick={() => navigator.clipboard?.writeText(window.location.href)}
+            onClick={handleCopyInviteLink}
             className="px-3 py-2 rounded-xl bg-slate-100 text-xs font-semibold flex items-center gap-1.5"
           >
             <Copy className="w-3.5 h-3.5" /> 초대 링크 복사
@@ -225,6 +258,10 @@ export default function RoomPage() {
           </Link>
         </div>
       </header>
+      <div className="space-y-1 px-1">
+        {inviteMessage && <p role="status" className="text-xs font-semibold text-emerald-700">{inviteMessage}</p>}
+        <p className="text-xs text-slate-500">초대받은 사람은 자신의 브라우저에서 링크를 열고 이름을 입력하면 참여합니다. 같은 브라우저에서 열면 현재 참가자로 표시됩니다.</p>
+      </div>
 
       {conflicts.map((c, idx) => (
         <div key={idx} className="bg-rose-50 border border-rose-200 rounded-2xl p-4 flex items-start gap-3">
