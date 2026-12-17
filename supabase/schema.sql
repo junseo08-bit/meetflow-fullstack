@@ -181,7 +181,7 @@ create policy "Authenticated users can create rooms"
 drop policy if exists "Room members can read members" on public.room_members;
 create policy "Room members can read members"
   on public.room_members for select to authenticated
-  using (public.is_room_member(room_id));
+  using (user_id = auth.uid() or public.is_room_member(room_id));
 drop policy if exists "Users can add their own membership" on public.room_members;
 create policy "Users can add their own membership"
   on public.room_members for insert to authenticated
