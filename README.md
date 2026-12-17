@@ -1,6 +1,6 @@
 # MeetFlow — 방 기반 회의 정리 AI 에이전트
 
-Next.js, Supabase, OpenAI로 회의방과 회의록, 결정 사항, 할 일을 관리하는 앱입니다. Cloudflare Workers의 OpenNext 어댑터로 서버 기능을 포함해 배포합니다.
+Next.js, Supabase, Cloudflare Workers AI로 회의방과 회의록, 결정 사항, 할 일을 관리하는 앱입니다. OpenAI API 키가 있으면 OpenAI를 사용할 수 있고, Cloudflare 배포에서는 키 없이 Workers AI를 사용합니다.
 
 ## 기능
 
@@ -25,7 +25,7 @@ npm run dev
 
 - `NEXT_PUBLIC_SUPABASE_URL`
 - `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` (기존 프로젝트는 `NEXT_PUBLIC_SUPABASE_ANON_KEY`도 지원)
-- `OPENAI_API_KEY`
+- `OPENAI_API_KEY` (선택 사항. 지정하면 OpenAI를 사용하며, Cloudflare에서는 키가 없을 때 Workers AI를 사용합니다.)
 
 ## Cloudflare Workers 배포
 
@@ -36,7 +36,7 @@ Cloudflare 대시보드에서 **Workers & Pages → Create application → GitHu
 - Deploy command: `npm run cf:deploy`
 - Root directory: 저장소 루트
 
-배포 전에 Cloudflare의 빌드 변수와 Worker 런타임에 Supabase URL과 publishable key를 등록하고, `OPENAI_API_KEY`는 secret으로 저장하세요. Supabase secret/service-role key는 브라우저 앱에 넣지 마세요. Supabase에서 익명 로그인을 켜고 `supabase/schema.sql`을 실행해야 방 생성과 데이터 저장이 동작합니다. AI 분석은 인증된 방 멤버만 사용할 수 있고 계정별 하루 20회로 제한됩니다.
+`wrangler.jsonc`의 Workers AI 바인딩을 사용하므로 Cloudflare 배포에서는 OpenAI 키 없이 AI 분석이 동작합니다. Workers AI 무료 사용량은 하루 10,000 Neurons이며 한도를 넘으면 사용량이 초기화될 때까지 요청이 실패합니다. OpenAI를 쓰려면 `OPENAI_API_KEY`를 Worker secret으로 등록하면 됩니다. Supabase URL과 publishable key는 빌드 변수로 등록하세요. Supabase secret/service-role key는 브라우저 앱에 넣지 마세요. Supabase에서 익명 로그인을 켜고 `supabase/schema.sql`을 실행해야 방 생성과 데이터 저장이 동작합니다. AI 분석은 인증된 방 멤버만 사용할 수 있고 계정별 하루 20회로 제한됩니다.
 
 Cloudflare 설정은 `wrangler.jsonc`와 `open-next.config.ts`에 있습니다. `.env.local`, `.dev.vars`, 빌드 산출물은 Git에 올리지 않습니다.
 
