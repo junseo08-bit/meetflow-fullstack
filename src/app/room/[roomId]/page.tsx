@@ -11,6 +11,8 @@ export default function RoomPage() {
   const [room, setRoom] = useState<any>(null);
   const [members, setMembers] = useState<any[]>([]);
   const [decisions, setDecisions] = useState<any[]>([]);
+  const [openQuestions, setOpenQuestions] = useState<any[]>([]);
+  const [latestMeeting, setLatestMeeting] = useState<any>(null);
   const [tasks, setTasks] = useState<any[]>([]);
   const [conflicts, setConflicts] = useState<any[]>([]);
   const [currentUser, setCurrentUser] = useState<string>("");
@@ -46,16 +48,20 @@ export default function RoomPage() {
       setCurrentUser(ownMembership.name);
       localStorage.setItem("meetflow_user_name", ownMembership.name);
 
-      const [{ data: r }, { data: m }, { data: d }, { data: t }] = await Promise.all([
+      const [{ data: r }, { data: m }, { data: d }, { data: t }, { data: q }, { data: meetingRows }] = await Promise.all([
         supabase.from("rooms").select("*").eq("id", roomId).single(),
         supabase.from("room_members").select("*").eq("room_id", roomId).order("joined_at"),
         supabase.from("decisions").select("*").eq("room_id", roomId).eq("is_active", true).order("created_at", { ascending: false }),
         supabase.from("action_items").select("*").eq("room_id", roomId).order("created_at", { ascending: false }),
+        supabase.from("open_questions").select("*").eq("room_id", roomId).eq("resolved", false).order("created_at", { ascending: false }),
+        supabase.from("meetings").select("id, meeting_date, raw_input, summary_3lines, created_at").eq("room_id", roomId).order("created_at", { ascending: false }).limit(1),
       ]);
       if (r) setRoom(r);
       if (m) setMembers(m);
       if (d) setDecisions(d);
       if (t) setTasks(t);
+      setOpenQuestions(q || []);
+      setLatestMeeting(meetingRows?.[0] || null);
     } catch {
       setCurrentUser("");
     }
@@ -140,7 +146,8 @@ export default function RoomPage() {
       await ensureSupabaseUser();
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) throw new Error("로그인이 필요합니다.");
-      const today = new Date().toISOString().slice(0, 10);
+      const now = new Date();
+      const today = [now.getFullYear(), String(now.getMonth() + 1).padStart(2, "0"), String(now.getDate()).padStart(2, "0")].join("-");
       const res = await fetch("/api/analyze", {
         method: "POST",
         headers: {
@@ -161,41 +168,69 @@ export default function RoomPage() {
         return;
       }
 
-      if (result.conflicts?.length) setConflicts(result.conflicts);
+      const summary = Array.isArray(result.summary_3lines)
+        ? result.summary_3lines.filter((line: unknown): line is string => typeof line === "string").slice(0, 3)
+        : [];
+      const { data: meeting, error: meetingError } = await supabase
+        .from("meetings")
+        .insert({ room_id: roomId, meeting_date: today, raw_input: memoInput.trim(), summary_3lines: summary })
+        .select("id")
+        .single();
+      if (meetingError || !meeting) throw meetingError || new Error("회의 내용을 저장하지 못했습니다.");
 
       if (result.decisions?.length) {
-        await supabase.from("decisions").insert(
+        const { error } = await supabase.from("decisions").insert(
           result.decisions.map((d: any) => ({
             room_id: roomId,
+            meeting_id: meeting.id,
             topic: d.topic,
             decision: d.decision,
             source_quote: d.source_quote,
             decided_at: today,
           }))
         );
+        if (error) throw error;
+      }
+
+      if (Array.isArray(result.open_questions) && result.open_questions.length) {
+        const { error } = await supabase.from("open_questions").insert(
+          result.open_questions.map((q: any) => ({
+            room_id: roomId,
+            topic: q.topic,
+            context: q.context || null,
+          }))
+        );
+        if (error) throw error;
       }
 
       if (result.action_items?.length) {
-        await supabase.from("action_items").insert(
+        const { error } = await supabase.from("action_items").insert(
           result.action_items.map((t: any) => {
             const matched = members.find((m) => m.name === t.assignee_name);
+            const dueDate = typeof t.due_date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(t.due_date)
+              ? t.due_date
+              : null;
             return {
               room_id: roomId,
+              meeting_id: meeting.id,
               task: t.task,
               assignee_name: t.assignee_name,
               member_id: matched?.id || null,
-              due_date: t.due_date,
+              due_date: dueDate,
               status_flag: t.status_flag || "확정",
               ambiguity_reason: t.ambiguity_reason,
               source_quote: t.source_quote,
             };
           })
         );
+        if (error) throw error;
       }
+      if (Array.isArray(result.conflicts)) setConflicts(result.conflicts);
       setMemoInput("");
       await loadRoomData();
-    } catch {
-      setAnalyzeError("AI 분석 요청에 실패했습니다. 연결 설정을 확인한 뒤 다시 시도해 주세요.");
+    } catch (error) {
+      console.error("[MeetFlow] Analysis result could not be saved", error);
+      setAnalyzeError("분석 결과를 저장하지 못했습니다. 입력 내용은 유지했으니 다시 확인해 주세요.");
     } finally {
       setAnalyzing(false);
     }
@@ -301,6 +336,38 @@ export default function RoomPage() {
           {analyzing ? "AI 분석 중..." : "AI로 정리하기"}
         </button>
       </div>
+
+      {latestMeeting && (
+        <section className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
+          <div>
+            <h2 className="font-bold text-base">최근 회의 요약</h2>
+            <p className="text-xs text-slate-500 mt-1">회의 날짜 {latestMeeting.meeting_date}</p>
+          </div>
+          {Array.isArray(latestMeeting.summary_3lines) && latestMeeting.summary_3lines.length > 0 ? (
+            <ol className="list-decimal list-inside space-y-1 text-sm text-slate-700">
+              {latestMeeting.summary_3lines.map((line: string, index: number) => <li key={index}>{line}</li>)}
+            </ol>
+          ) : <p className="text-sm text-slate-500">저장된 요약이 없습니다.</p>}
+          <details className="text-sm text-slate-600">
+            <summary className="cursor-pointer font-semibold">회의 원문 보기</summary>
+            <p className="mt-2 whitespace-pre-wrap">{latestMeeting.raw_input}</p>
+          </details>
+        </section>
+      )}
+
+      {openQuestions.length > 0 && (
+        <section className="bg-amber-50 border border-amber-200 rounded-2xl p-5 space-y-3">
+          <h2 className="font-bold text-base text-amber-900">보류 안건</h2>
+          <ul className="space-y-2">
+            {openQuestions.map((question) => (
+              <li key={question.id} className="text-sm text-slate-700">
+                <strong>{question.topic}</strong>
+                {question.context && <span> · {question.context}</span>}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         <section className="lg:col-span-7 bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
