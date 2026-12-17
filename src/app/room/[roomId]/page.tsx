@@ -230,7 +230,13 @@ export default function RoomPage() {
       await loadRoomData();
     } catch (error) {
       console.error("[MeetFlow] Analysis result could not be saved", error);
-      setAnalyzeError("분석 결과를 저장하지 못했습니다. 입력 내용은 유지했으니 다시 확인해 주세요.");
+      const errorCode =
+        typeof error === "object" && error !== null && "code" in error
+          ? String((error as { code: unknown }).code)
+          : "";
+      setAnalyzeError(
+        `분석 결과를 저장하지 못했습니다${errorCode ? ` (${errorCode})` : ""}. 입력 내용은 유지했으니 다시 확인해 주세요.`,
+      );
     } finally {
       setAnalyzing(false);
     }
